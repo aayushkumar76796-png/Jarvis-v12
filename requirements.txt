@@ -6,3 +6,6 @@ fpdf2
 cryptography
 pypdf
 pillow
+# Face unlock
+opencv-python-headless>=4.8
+numpy

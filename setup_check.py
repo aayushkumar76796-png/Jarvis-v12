@@ -19,6 +19,11 @@ for mod, pkg in [("streamlit", "streamlit"), ("openai", "openai"), ("streamlit_m
     fail += not ok
     print(f"  {OK if ok else BAD} {pkg}" + ("" if ok else f"   ->  pip install {pkg}"))
 
+print("\nFace unlock + 3D export (included in requirements.txt):")
+for mod, pkg in [("cv2", "opencv-python-headless"), ("numpy", "numpy")]:
+    ok = importlib.util.find_spec(mod) is not None
+    print(f"  {OK if ok else '➖'} {pkg}" + ("" if ok else f"   ->  pip install {pkg}   (without it: no face unlock / no .glb .stl export)"))
+
 print("\nOptional - only if Jarvis runs on YOUR PC (pip install -r requirements-local.txt):")
 for mod, pkg in [("pyautogui", "pyautogui"), ("psutil", "psutil"), ("pyperclip", "pyperclip"), ("pyttsx3", "pyttsx3")]:
     print(f"  {OK if importlib.util.find_spec(mod) else '➖'} {pkg}")
@@ -34,6 +39,10 @@ for name, need, why in [("GROQ_API_KEY", True, "the AI brain + voice-to-text (fr
     has = bool(os.environ.get(name))
     fail += need and not has
     print(f"  {OK if has else (BAD if need else '➖')} {name:22} {'set' if has else 'EMPTY'}  - {why}")
+
+print("\nSaving your data on a free host (Streamlit Secrets):")
+for name, why in [("GITHUB_SYNC_TOKEN", "cloud backup"), ("GITHUB_SYNC_REPO", "cloud backup (your PRIVATE repo)"), ("JARVIS_ENCRYPTION_KEY", "keeps saved chats + API keys readable after a restart")]:
+    print(f"  {OK if os.environ.get(name) else '➖'} {name:22} {'set' if os.environ.get(name) else 'not set'}  - {why}")
 
 print("\nPC control:", "ON" if os.environ.get("JARVIS_LOCAL") == "1" else "OFF (normal in Codespaces; set JARVIS_LOCAL=1 on your own PC)")
 print("\n" + ("All good! Start Jarvis with:\n    streamlit run Jarvis.py\n" if not fail else

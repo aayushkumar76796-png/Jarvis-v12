@@ -1,4 +1,18 @@
 """JARVIS AI CORE - main entry point.   Run with:  streamlit run Jarvis.py"""
+# ---- friendly start-up check: if a file did not make it to GitHub, say WHICH one instead of a cryptic error ----
+import os as _os
+_HERE = _os.path.dirname(_os.path.abspath(__file__))
+_REQUIRED_FILES = ['owner_utils.py', 'soul_utils.py', 'memory_utils.py', 'planner_utils.py', 'flight_utils.py', 'devagent_utils.py', 'telegram_bridge.py', 'vault_sync.py', 'library3d_utils.py', 'admin_ui.py', 'agent_utils.py', 'auth_utils.py', 'brain_utils.py', 'cloud_sync.py', 'crypto_utils.py', 'data_paths.py', 'data_utils.py', 'device_control.py', 'email_utils.py', 'env_utils.py', 'exam_utils.py', 'face_unlock.py', 'gallery_utils.py', 'history_utils.py', 'html_safe.py', 'image_generation_and_pdf.py', 'model3d_utils.py', 'ncert_data.py', 'notifier_utils.py', 'notify_utils.py', 'pages_utils.py', 'realtime_ui.py', 'request_utils.py', 'secret_store.py', 'security_utils.py', 'settings_utils.py', 'sidebar_utils.py', 'speech_utils.py', 'study_utils.py', 'syllabus_utils.py', 'system_tools.py', 'theme_utils.py', 'time_utils.py', 'transcript_utils.py', 'web_tools.py']
+_MISSING = [f for f in _REQUIRED_FILES if not _os.path.exists(_os.path.join(_HERE, f))]
+if _MISSING:
+    import streamlit as _st
+    _st.set_page_config(page_title="Jarvis - files missing", page_icon="⚠️")
+    _st.error("Some Jarvis files are missing from your GitHub repo (same folder as Jarvis.py). Upload these, then reboot the app:")
+    _st.code("\n".join(_MISSING))
+    _st.caption("GitHub → your repo → Add file → Upload files → drag the files in → Commit changes. Folders are not needed.")
+    _st.stop()
+
+
 import json
 import os
 import re
@@ -25,6 +39,18 @@ from request_utils import save_request
 from settings_utils import active_model, get_client, get_groq_client, get_settings, init_settings, vision_model
 import agent_utils
 import cloud_sync
+import face_unlock
+import owner_utils
+import soul_utils
+import memory_utils
+import planner_utils
+import flight_utils
+import devagent_utils
+import telegram_bridge
+import vault_sync
+import library3d_utils as sk
+import secret_store
+import security_utils
 import brain_utils
 import device_control as dc
 import study_utils as su
@@ -50,6 +76,10 @@ components.html("""<script>(function(){try{const d=window.parent.document;
  [['theme-color','#040302'],['mobile-web-app-capable','yes'],['apple-mobile-web-app-capable','yes'],['apple-mobile-web-app-title','Jarvis']].forEach(([n,c])=>{
   if(!d.querySelector('meta[name="'+n+'"]')){const m=d.createElement('meta');m.name=n;m.content=c;d.head.appendChild(m);}});}catch(e){}})();</script>""", height=0)   # lets the phone install Jarvis like an app
 
+# ---- start-up order matters: 1) bring your data back on a wiped host  2) load the API keys you saved once  3) read them ----
+cloud_sync.restore_if_empty()
+secret_store.load_into_environ()
+
 # API keys: prefer env var / Codespaces secret GROQ_API_KEY. This string is only a last-resort fallback.
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "")     # set it in the .env file (or Control Panel -> API Keys)
 USER_LOCATION = "Bengaluru, India"
@@ -61,9 +91,19 @@ for _k, _v in dict(authenticated=False, current_user="", is_admin=False, role="g
 st.session_state.setdefault("messages", [])
 st.session_state.setdefault("orb_messages", [])      # Realtime Orb short-term memory (never displayed)
 
-cloud_sync.restore_if_empty()          # a freshly-wiped free host gets your data back first
 registered_users = ensure_default_admin()
 inject_theme(get_settings()["theme"])
+
+
+def _login_as(who):
+    """Shared by passcode login and face login."""
+    owner_utils.log_activity(who, "login", "signed in")
+    role_ = normalize_role(registered_users[who].get("role"))
+    st.session_state.update(authenticated=True, current_user=who, role=role_, is_admin=(role_ == "admin"),
+                            messages=[], session_id=None, mode="Realtime", last_active=datetime.now().timestamp())
+    init_settings(who)
+    import_legacy_txt(who)
+    tlog.import_legacy(who)
 
 
 # =============================== LOGIN GATEWAY ===============================
@@ -79,19 +119,17 @@ if not st.session_state.authenticated:
             if uses_default_password("Aayush") and not LOCAL:
                 st.warning("⚠️ The default admin passcode is still active. If this app is online, set **JARVIS_ADMIN_PASSCODE** in Secrets before first launch, "
                            "or log in now and change it in Control Panel → Account.")
+            face_who = face_unlock.render_face_login()      # camera opens by itself for people who turned on face sign-in
+            if face_who and face_who in registered_users:
+                _login_as(face_who)
+                st.rerun()
             with st.form("login_form"):
                 who = st.selectbox("👤 Select Profile", list(registered_users.keys()))
                 pw = st.text_input("🔑 Passcode", type="password")
                 if st.form_submit_button("⚡ Launch Jarvis", use_container_width=True):
                     ok, msg = verify_user(who, pw)
                     if ok:
-                        u = registered_users[who]
-                        role = normalize_role(u.get("role"))
-                        st.session_state.update(authenticated=True, current_user=who, role=role,
-                                                is_admin=(role == "admin"), messages=[], session_id=None, mode="Realtime")
-                        init_settings(who)
-                        import_legacy_txt(who)
-                        tlog.import_legacy(who)
+                        _login_as(who)
                         st.rerun()
                     else:
                         st.error(msg)
@@ -117,7 +155,8 @@ if st.session_state.locked:
     _, mid, _ = st.columns([1, 2, 1])
     with mid:
         st.markdown('<div class="jv-orb-wrap"><div class="jv-orb"></div><div><div class="jv-orb-title">SCREEN LOCKED</div>'
-                    f'<div class="jv-orb-sub">Welcome back, {st.session_state.current_user}. Enter your passcode.</div></div></div>', unsafe_allow_html=True)
+                    f'<div class="jv-orb-sub">Welcome back, {st.session_state.current_user}. Look at the camera or enter your passcode.</div></div></div>', unsafe_allow_html=True)
+        face_unlock.render_face_unlock(st.session_state.current_user)      # auto-scan: unlocks by itself (reruns on success)
         with st.form("unlock_form"):
             pw = st.text_input("🔑 Passcode", type="password")
             u1, u2 = st.columns(2)
@@ -127,6 +166,7 @@ if st.session_state.locked:
             ok, msg = verify_user(st.session_state.current_user, pw)
             if ok:
                 st.session_state.locked = False
+                st.session_state.last_active = datetime.now().timestamp()
                 st.rerun()
             st.error(msg)
         if out:
@@ -142,12 +182,22 @@ udata = registered_users.get(user, {})
 display_name = "Sir" if udata.get("title_pref", "Sir") == "Sir" else user
 school = udata.get("school", "Aayush Technology High")
 
+face_unlock.auto_lock_check(face_unlock.get_autolock(user))
+if st.session_state.get("_logged_mode") != st.session_state.get("mode"):
+    owner_utils.log_activity(user, "open_page", st.session_state.get("mode", ""))
+    st.session_state._logged_mode = st.session_state.get("mode")
 render_sidebar_menu()
 s = get_settings()
 client = get_client(s, GROQ_API_KEY)
 model = active_model(s)
 
 start_notifier()   # background thread: email alerts even when this tab is closed
+
+if not LOCAL and can("admin"):     # hosted use: warn until saving is set up properly
+    if not cloud_sync.configured():
+        st.warning("☁️ Cloud backup is OFF - a free host erases your data when it restarts. Open Security → Is it saved? (or My Data → Cloud sync) to set it up.")
+    elif not os.environ.get("JARVIS_ENCRYPTION_KEY"):
+        st.warning("🔑 JARVIS_ENCRYPTION_KEY is missing in Secrets - after a restart your saved chats and API keys can become unreadable. Open Security → Is it saved?")
 
 
 
@@ -188,8 +238,21 @@ def parse_turn(text):
     low = text.lower().strip()
     if low in ("/brief", "/daily") or re.search(r"\b(daily|today'?s)\s+brief\b", low):
         return {"text": "🗞️ Daily brief" + (" (refresh)" if "refresh" in low else ""), "action": "brief"}
+    if re.search(r"\bflights?\b", text, re.I) and re.search(r"\b(to|from)\s+[A-Za-z]{3,}", text, re.I) and not text.startswith("/"):
+        return {"text": text, "action": "flights"}
+    if devagent_utils.wants_build(text):
+        return {"text": re.sub(r"(?i)^/build\s+", "", text), "action": "devbuild"}
+    m3e = re.match(r"/3d\s+(?:edit|refine|change|update)\s+(.+)", text, re.I) or re.match(
+        r"(?:please\s+)?(?:edit|refine|change|update|modify)\s+(?:my\s+|the\s+)?(?:last\s+)?3d\s*(?:model|object)?\s*[:,\-]?\s*(.+)", text, re.I)
+    if m3e:
+        return {"text": m3e.group(1), "action": "model3d_edit"}
     m3x = re.match(r"/3d\s+(.+)", text, re.I) or re.match(
         r"(?:please\s+)?(?:generate|create|make|build|design)(?:\s+me)?(?:\s+an?)?\s+3d\s*(?:model|object|design)?\s*(?:of\s+)?(.+)", text, re.I)
+    if not m3x:     # natural phrases: "show me a 3d model of iron man", "3d model of a ferrari", "iron man 3d model", "ferrari 3d library"
+        m3x = (re.match(r"(?:please\s+|jarvis[,\s]+)*(?:show|get|find|search(?:\s+for)?|open|display|give|download|fetch|bring|load)(?:\s+me)?(?:\s+an?|\s+the)?\s+3d\s*(?:model|object|design)s?\s*(?:of\s+|for\s+)?(.+)", text, re.I)
+               or re.match(r"(?:an?\s+|the\s+)?3d\s*(?:model|object)s?\s+(?:of|for)\s+(.+)", text, re.I)
+               or re.match(r"(?:please\s+)?(?:find\s+|search\s+|open\s+|get\s+)?(?:on\s+)?(?:sketchfab|3d\s+library)\s+(?:for\s+)?(.+)", text, re.I)
+               or re.match(r"(.{2,60}?)\s+3d\s*model\s*[.!?]?$", text, re.I))
     if m3x:
         return {"text": m3x.group(1), "action": "model3d"}
     m = re.match(r"/image\s+(.+)", text, re.I) or re.match(
@@ -210,10 +273,14 @@ _IMG_MARK = re.compile(r"\[\[img:([\w.\-]+)\]\]")
 _3D_MARK = re.compile(r"\[\[3d:([\w.\-]+)\]\]")
 
 
+_SK_MARK = re.compile(r"\[\[sk:([0-9a-f]{32})\]\]")
+
+
 def draw_message(m):
     files = _IMG_MARK.findall(m["content"])
     models = _3D_MARK.findall(m["content"])
-    text = _3D_MARK.sub("", _IMG_MARK.sub("", m["content"])).strip()
+    sk_ids = _SK_MARK.findall(m["content"])
+    text = _SK_MARK.sub("", _3D_MARK.sub("", _IMG_MARK.sub("", m["content"]))).strip()
     with st.chat_message(m["role"], avatar="🧑‍💻" if m["role"] == "user" else "🤖"):
         if m.get("image"):
             st.image(m["image"], width=300)
@@ -223,6 +290,8 @@ def draw_message(m):
         for f in models:   # 3D models are re-loaded from jarvis_data/models3d/
             d3 = m3.load_scene(user, f)
             m3.render_viewer(d3["scene"], 340) if d3 else st.caption("🧊 (3D model file no longer saved)")
+        for uid in sk_ids:   # library models are re-embedded from their id, so they survive refresh & reloaded chats
+            sk.render_embed(uid, 340)
         st.markdown(text)
 
 
@@ -245,8 +314,10 @@ def build_system(text, sid):
              "'/news', '/clipboard', '/screenshot'. If the user wants one of those, tell them the exact phrasing."]
     parts.append("Teaching style: for study questions explain step by step, tie it to the student's syllabus chapters when relevant, "
                  "and end with ONE short check-question. For anything time-sensitive rely ONLY on the live web results provided; "
-                 "if there are none, say you are not sure instead of guessing.")
-    for block in (brain_utils.facts_block(user), brain_utils.weak_block(user), brain_utils.brief_for_prompt(user)):
+                 f"if there are none, say you could not fetch live data instead of guessing. TODAY is {now_ist():%A %d %B %Y}. Your training memory is OLD "
+                 "(it stops before 2025): never present events, office-holders, prices, scores or releases from memory as current, and quote the date or age "
+                 "of every news item you use.")
+    for block in (soul_utils.soul_prompt(user), memory_utils.recall_block(user, text), brain_utils.facts_block(user), brain_utils.weak_block(user), brain_utils.brief_for_prompt(user)):
         if block:
             parts.append(block)
     if can("study") and context_for_llm(user):
@@ -463,6 +534,7 @@ def render_chat(mode):
         return
 
     action, text = turn["action"], turn["text"]
+    owner_utils.log_activity(st.session_state.current_user, "message" if not action else f"action:{action}", text[:200])
     store = st.session_state.orb_messages if ORB else st.session_state.messages
     sid = None if ORB else st.session_state.session_id
     if sid is None and not ORB:
@@ -497,6 +569,8 @@ def render_chat(mode):
 
             reply, gen_img, local, llm_text, context, image, img_file, srcs = "", None, None, text, "", None, "", []
             dev_links, used_agent, steps, model_file, scene3d = [], False, [], "", None
+            sk_hit = None
+            dev_zip = None
             try:
                 state("thinking")
                 # ---- attachments ----
@@ -518,10 +592,45 @@ def render_chat(mode):
                     img_file, gen_img = save_image(user, gen_img, text, final_prompt, s["image_style"], sid, stamp=s["image_brand"])
                     local = f"Here is your image, {display_name}. *Style: {s['image_style']}*\n\n**Prompt used:** {final_prompt}"
                 elif action == "model3d":
-                    state("imaging", "Designing your 3D model")
-                    scene3d = m3.generate_scene(client, model, text)
-                    model_file = m3.save_scene(user, text, scene3d)
-                    local = f"Here is your 3D model: **{scene3d['title']}** ({len(scene3d['parts'])} parts) - drag to rotate, scroll to zoom."
+                    state("imaging", "Finding the best 3D model")
+                    own_build = re.search(r"\b(build|draw|design|invent)\b.*\b(yourself|your own|from scratch|with shapes)\b", text, re.I)
+                    sk_hit = None if own_build else sk.find_for_chat(client, model, user, text)
+                    if sk_hit:
+                        local = sk.summary_line(sk_hit)
+                    else:
+                        state("imaging", "Designing your 3D model")
+                        preset = m3.preset_for_text(text)                  # "solar system", "dna", "atom"... open instantly, no AI needed
+                        if preset:
+                            scene3d = m3.PRESETS[preset]()
+                        else:
+                            clean3d, detail3d = m3.detail_for_text(text)       # "ultra detailed ..." / "simple ..."
+                            scene3d = m3.generate_scene(client, model, clean3d, detail3d)
+                        model_file = m3.save_scene(user, text, scene3d)
+                        n3, k3 = m3.scene_stats(scene3d)
+                        local = ((f"I could not reach the 3D library, so I built it myself. " if not own_build else "") +
+                                 f"Here is your 3D model: **{scene3d['title']}** ({n3} parts, {k3} pieces) - drag to rotate, tap a part for its name. "
+                                 f"Say *edit 3d: make it red* to change it. Export (.glb / .stl for printing) is in Gallery → 3D models.")
+                elif action == "flights":
+                    state("searching", "Preparing flight search")
+                    local = flight_utils.build(text)["reply"]
+                elif action == "devbuild":
+                    state("thinking", "Planning the project")
+                    try:
+                        zbytes, plan_, zname = devagent_utils.build(client, model, user, text, on_step=lambda a_, b_: state("thinking", f"{a_}: {b_}"))
+                        dev_zip = (zname, zbytes)
+                        local = (f"🛠️ **{plan_['name']}** is ready - {len(plan_['files'])} files: " + ", ".join(f"`{f['path']}`" for f in plan_["files"]) +
+                                 f".\n\n**Run it:** {plan_['run']}\n\nDownload the zip below (also saved in Soul & Memory → Tasks & projects).")
+                    except Exception as e_:
+                        local = f"I could not build that project ({str(e_)[:100]}). Try describing it a bit more simply."
+                elif action == "model3d_edit":
+                    state("imaging", "Updating your 3D model")
+                    last3d = m3.latest_scene(user)
+                    if not last3d:
+                        local = "You don't have a 3D model yet - say *3d model of a robot dog* first."
+                    else:
+                        scene3d = m3.refine_scene(client, model, last3d["scene"], text)
+                        model_file = m3.save_scene(user, f"{last3d['prompt']}  ➜  {text}", scene3d)
+                        local = f"Updated **{scene3d['title']}**: {text}. The earlier version is still saved in Gallery → 3D models."
                 elif action == "schedule":
                     local = get_schedule_summary(user) + ("\n\n" + today_plan_markdown(user) if can("study") else "")
                 elif action == "clipboard":
@@ -559,9 +668,19 @@ def render_chat(mode):
                         local = handle_study_command(user, text)          # "what to study next" / "make a time table"
                     if not action and local is None and can("study"):
                         local = brain_utils.handle_brain_command(user, text)   # "where am I weak?"
+                    if not action and local is None:
+                        local = memory_utils.handle_command(user, text)
                     if not action and local is None and can("tasks"):
                         local = handle_conversational_command(user, text)
-                    if local is None and not action and can("web") and agent_utils.wants_agent(text, s["agent_mode"]):
+                    planned = False
+                    if local is None and not action and can("web") and planner_utils.wants_plan(text):
+                        state("thinking", "Planning the steps")
+                        p_ctx, p_srcs, steps, _rec = planner_utils.run(client, model, user, planner_utils.goal_of(text), city=s["weather_city"],
+                                                                       on_step=lambda t_, a_: state("searching", f"{t_}…"))
+                        context += p_ctx
+                        srcs += p_srcs
+                        used_agent = planned = True
+                    if local is None and not action and not planned and can("web") and agent_utils.wants_agent(text, s["agent_mode"]):
                         state("thinking", "Planning · choosing tools")
                         a_ctx, a_srcs, steps = agent_utils.gather(client, model, user, text, city=s["weather_city"],
                                                                   on_step=lambda t_, a_: state("searching", f"Using {t_.replace('_', ' ')}…"))
@@ -585,6 +704,21 @@ def render_chat(mode):
                                 context += "[Live web results - cite them by name]\n" + format_search_results(srcs) + "\n"
                                 llm_text = text or "Summarize the search results."
 
+                    if local is None and can("web") and not action and re.search(r"\b(news|headlines?|happening|going on|breaking)\b", text, re.I) \
+                            and "[LIVE NEWS" not in context:      # news questions are ALWAYS answered from freshly fetched headlines
+                        state("searching", "Fetching today's headlines")
+                        topic = re.sub(r"(?i)\b(today'?s?|latest|current|top|breaking|please|tell me|give me|what'?s|what is|the|news|headlines?|about|on|happening|going on|in|now|right now)\b", " ", text).strip(" ?.,")
+                        items = get_news(topic, 8)
+                        if items:
+                            context += f"[LIVE NEWS - fetched {now_ist():%d %b %Y %H:%M} IST, newest first]\n" + format_news(items) + "\n"
+                            srcs = (srcs or []) + [{"title": i["title"], "url": i["url"]} for i in items if i.get("url")]
+                            llm_text = text
+                    if local is None and can("web") and should_search(text, s["web_mode"]) and not srcs and not (
+                            used_agent and any(o_ and o_.strip().lower() not in ("no results", "no headlines", "no headlines available.", "none") and not o_.startswith("tool failed")
+                                               for _t, _a, o_ in steps)):
+                        context += (f"\n[LIVE WEB: NOTHING COULD BE FETCHED right now. Today is {now_ist():%d %B %Y}. Tell the user plainly that live results "
+                                    "are unavailable, suggest trying again in a minute, and do NOT list remembered events as if they were current.]\n")
+
                 # ---- respond ----
                 if local is not None:
                     state("responding")
@@ -600,6 +734,8 @@ def render_chat(mode):
                     state("responding")
                     reply = stream_reply(msgs, vision_model(s) if image else model, body)
                 reply_core = reply
+                if local is None and not action:
+                    memory_utils.extract_async(client, model, user, text, reply)
                 if srcs and local is None:
                     reply += "\n\n🔗 **Sources:** " + " · ".join(f"[{r['title'][:42]}]({r['url']})" for r in srcs[:3])
                     body.markdown(reply)
@@ -613,6 +749,22 @@ def render_chat(mode):
                     st.link_button(f"▶ {lbl}", url)
                 if scene3d:
                     m3.render_viewer(scene3d, 380)
+                if dev_zip:
+                    try:
+                        st.download_button(f"⬇️ Download {dev_zip[0]}", dev_zip[1], dev_zip[0], "application/zip", key=f"devzip_{sid}_{len(st.session_state.messages)}", on_click="ignore")
+                    except TypeError:
+                        st.download_button(f"⬇️ Download {dev_zip[0]}", dev_zip[1], dev_zip[0], "application/zip", key=f"devzip_{sid}_{len(st.session_state.messages)}")
+                if sk_hit:
+                    b = sk_hit["best"]
+                    sk.render_embed(b["uid"], 420)
+                    c1, c2 = st.columns(2)
+                    c1.link_button("🔗 Open original page", b["url"], use_container_width=True)
+                    c2.button("⬇️ Download / my library", key=f"skdl_{sid}_{len(st.session_state.messages)}", use_container_width=True,
+                              on_click=lambda u=b["uid"]: st.session_state.update(pending_nav="Gallery", sk_selected=u))
+                    if sk_hit["alts"]:
+                        with st.expander("More models for this search"):
+                            for a in sk_hit["alts"]:
+                                st.markdown(f"- [{a['name']}]({a['url']}) · 👁 {a['views']:,} · ❤️ {a['likes']:,} · {a['author']}")
                 shot = st.session_state.pop("device_image", None)
                 if shot:
                     st.image(shot, width=340)
@@ -625,13 +777,13 @@ def render_chat(mode):
                 st.error(f"Error: {e}")
                 return
 
-    stored = reply + (f"\n[[img:{img_file}]]" if img_file else "") + (f"\n[[3d:{model_file}]]" if model_file else "")
+    stored = reply + (f"\n[[img:{img_file}]]" if img_file else "") + (f"\n[[3d:{model_file}]]" if model_file else "") + (f"\n[[sk:{sk_hit['best']['uid']}]]" if sk_hit else "")
     if ORB:
         store.append({"role": "assistant", "content": reply})        # short-term memory only - never displayed
     else:
         st.session_state.messages.append({"role": "assistant", "content": stored})
         append_message(sid, "assistant", stored)
-    log_turn("assistant", reply + (f"\n[Image saved in gallery: {img_file}]" if img_file else "") + (f"\n[3D model saved: {model_file}]" if model_file else ""))
+    log_turn("assistant", reply + (f"\n[Image saved in gallery: {img_file}]" if img_file else "") + (f"\n[3D model saved: {model_file}]" if model_file else "") + (f"\n[3D library model: {sk_hit['best']['name']} {sk_hit['best']['url']}]" if sk_hit else ""))
     if mode == "Realtime":
         render_orb(orb_slot, display_name, "speaking", hud_info)
     if action == "email" and not ORB:
@@ -765,11 +917,13 @@ elif mode == "Syllabus":
         st.warning("Your role does not include the Study Hub.")
 elif mode == "Gallery":
     if can("image"):
-        t_img, t_3d = st.tabs(["🖼️ Images", "🧊 3D models"])
+        _first3d = bool(st.session_state.get("sk_selected"))
+        _ta, _tb = st.tabs(["🧊 3D models", "🖼️ Images"] if _first3d else ["🖼️ Images", "🧊 3D models"])
+        t_3d, t_img = (_ta, _tb) if _first3d else (_tb, _ta)
         with t_img:
             render_gallery(user)
         with t_3d:
-            m3.render_models_page(user)
+            m3.render_models_page(user, client, model)
     else:
         st.warning("Your role cannot view the gallery.")
 elif mode == "Action Hub":
@@ -786,16 +940,30 @@ elif mode == "Admin Dashboard":
     else:
         st.warning("Admin access required.")
 elif mode == "My Data":
-    t_data, t_cloud, t_chats, t_danger = st.tabs(["💾 Data & Backup", "☁️ Cloud sync", "💬 Chats", "🧨 Danger Zone"])
-    with t_data:
+    _own = owner_utils.is_owner(user)
+    _tabs = st.tabs(["💾 Data & Backup", "☁️ Cloud sync", "💬 Chats", "🧨 Danger Zone"] if _own else ["💾 My Data", "💬 Chats", "🧨 Danger Zone"])
+    with _tabs[0]:
         render_data_page(user)
-    with t_cloud:
-        cloud_sync.render_cloud_tab()
-    with t_chats:
+    if _own:
+        with _tabs[1]:
+            cloud_sync.render_cloud_tab()
+    with _tabs[-2]:
         render_chats_manager()
-    with t_danger:
+    with _tabs[-1]:
         render_danger_zone()
+elif mode == "Soul":
+    soul_utils.render_soul_page(user, owner_utils.is_owner(user))
+    devagent_utils.render_tasks_tab(user)
+elif mode == "Owner Vault":
+    owner_utils.render_owner_vault(user)
 elif mode == "Device Control":
     dc.render_device_page(user, role)
 elif mode == "Control Panel":
     render_control_panel()
+elif mode == "Security":
+    security_utils.render_security_page(user, can("admin"))
+
+# Anything you added, edited or DELETED during this run is backed up to your private repo within ~20 s (background thread, never blocks the page).
+cloud_sync.push_async()
+telegram_bridge.ensure_started()      # optional 2-way Telegram + 8:00 IST morning briefing (needs TELEGRAM_BOT_TOKEN)
+vault_sync.write_local_async()      # JSON package on the server itself (jarvis_data/json_package/<User>/chat.<User>.json ...)

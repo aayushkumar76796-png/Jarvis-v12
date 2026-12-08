@@ -7,13 +7,21 @@ from email_utils import send_reply_email
 import email_utils
 from history_utils import stats
 from request_utils import delete_request, load_requests
+from owner_utils import is_owner, owner_name
 
 
 def render_admin_dashboard():
+    """Admin dashboard. Other admins can create users and handle requests; only the OWNER sees private data and secrets."""
     st.subheader("🛠️ Admin Panel & Analytics")
-    tabs = st.tabs(["➕ Create User", "👥 Users & Roles", "🔑 Passwords", "📥 Requests", "🧠 Master Memory", "📊 Analytics", "🧾 Audit Log"])
+    owner = is_owner(st.session_state.get("current_user", ""))
+    keys = [0, 1, 3] + ([2, 4, 5, 6] if owner else [])          # other admins never see passwords, master memory, analytics or the audit log
+    labels = {0: "➕ Create User", 1: "👥 Users & Roles", 2: "🔑 Passwords", 3: "📥 Requests", 4: "🧠 Master Memory", 5: "📊 Analytics", 6: "🧾 Audit Log"}
+    keys.sort()
+    T = dict(zip(keys, st.tabs([labels[k] for k in keys])))
+    if not owner:
+        st.caption("🔒 Passwords, master memory, analytics and the audit log are owner-only.")
 
-    with tabs[0]:
+    with T[0]:
         with st.form("create_detailed_user"):
             username = st.text_input("Username*")
             password = st.text_input("Password*", type="password")
@@ -33,11 +41,13 @@ def render_admin_dashboard():
                 else:
                     st.error("Username and Password are required.")
 
-    with tabs[1]:
+    with T[1]:
         with st.expander("ℹ️ What each role can do"):
             for r, perms in ROLE_PERMISSIONS.items():
                 st.markdown(f"**{r}** → {'everything' if '*' in perms else ', '.join(sorted(perms))}")
         for u_name, u in load_users().items():
+            if u_name.lower() == owner_name().lower() and not owner:
+                continue
             with st.expander(f"👤 {u_name} ({u.get('role', 'normal user')})"):
                 with st.form(f"edit_{u_name}"):
                     role = st.selectbox("Role", ROLES, index=ROLES.index(u.get("role", "normal user")), key=f"role_{u_name}")
@@ -60,19 +70,20 @@ def render_admin_dashboard():
                     else:
                         st.error("Cannot delete the last admin.")
 
-    with tabs[2]:
-        with st.form("admin_reset_pass"):
-            target = st.selectbox("User", list(load_users().keys()))
-            p1 = st.text_input("New Password", type="password")
-            p2 = st.text_input("Confirm", type="password")
-            if st.form_submit_button("Update Password"):
-                if p1 and p1 == p2 and len(p1) >= 6:
-                    change_password(target, p1)
-                    st.success(f"Password for {target} updated (stored hashed).")
-                else:
-                    st.error("Passwords must match and be at least 6 characters.")
+    if owner:
+        with T[2]:
+            with st.form("admin_reset_pass"):
+                target = st.selectbox("User", list(load_users().keys()))
+                p1 = st.text_input("New Password", type="password")
+                p2 = st.text_input("Confirm", type="password")
+                if st.form_submit_button("Update Password"):
+                    if p1 and p1 == p2 and len(p1) >= 6:
+                        change_password(target, p1)
+                        st.success(f"Password for {target} updated (stored hashed).")
+                    else:
+                        st.error("Passwords must match and be at least 6 characters.")
 
-    with tabs[3]:
+    with T[3]:
         reqs = load_requests()
         if not reqs:
             st.info("No pending requests.")
@@ -89,24 +100,27 @@ def render_admin_dashboard():
                     delete_request(idx)
                     st.rerun()
 
-    with tabs[4]:
-        with st.form("master_memory_form"):
-            text = st.text_area("Master Core Memory (jarvis_memory.txt)", get_jarvis_memory(), height=250)
-            if st.form_submit_button("💾 Save"):
-                save_jarvis_memory(text)
-                st.success("Saved.")
+    if owner:
+        with T[4]:
+            with st.form("master_memory_form"):
+                text = st.text_area("Master Core Memory (jarvis_memory.txt)", get_jarvis_memory(), height=250)
+                if st.form_submit_button("💾 Save"):
+                    save_jarvis_memory(text)
+                    st.success("Saved.")
 
-    with tabs[5]:
-        s = stats()
-        a, b, c, d = st.columns(4)
-        a.metric("👥 Users", len(load_users()))
-        b.metric("📥 Requests", len(load_requests()))
-        c.metric("💬 Chat sessions", s["sessions"])
-        d.metric("🧾 Messages", s["messages"])
-        if s["per_user"]:
-            st.markdown("**Sessions per user**")
-            st.bar_chart(s["per_user"])
+    if owner:
+        with T[5]:
+            s = stats()
+            a, b, c, d = st.columns(4)
+            a.metric("👥 Users", len(load_users()))
+            b.metric("📥 Requests", len(load_requests()))
+            c.metric("💬 Chat sessions", s["sessions"])
+            d.metric("🧾 Messages", s["messages"])
+            if s["per_user"]:
+                st.markdown("**Sessions per user**")
+                st.bar_chart(s["per_user"])
 
-    with tabs[6]:
-        log = read_audit_log(150)
-        st.dataframe(log, use_container_width=True) if log else st.info("No events yet.")
+    if owner:
+        with T[6]:
+            log = read_audit_log(150)
+            st.dataframe(log, use_container_width=True) if log else st.info("No events yet.")

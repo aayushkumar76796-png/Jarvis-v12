@@ -16,6 +16,11 @@ KNOWN_KEYS = [
     ("CUSTOM_LLM_API_KEY", "Any OpenAI-compatible endpoint (optional)"),
     ("ELEVENLABS_API_KEY", "ElevenLabs - realistic Jarvis voice (elevenlabs.io)"),
     ("ELEVENLABS_VOICE_ID", "ElevenLabs voice ID (the 'link' of your voice)"),
+    ("TELEGRAM_BOT_TOKEN", "Telegram bridge: token from @BotFather (talk to Jarvis from your phone + 8 AM briefing)"),
+    ("TELEGRAM_ALLOWED_USER", "Telegram bridge: YOUR numeric id (message your bot /id to see it) - only this id is answered"),
+    ("TAVILY_API_KEY", "Live web search + news (FREE at tavily.com) - strongly recommended on Streamlit so news is never out of date"),
+    ("BRAVE_API_KEY", "Live web search backup (optional, brave.com/search/api)"),
+    ("MODEL3D_API_TOKEN", "3D model downloads - free token from the 3D site's account settings (see the setup guide)"),
     ("JARVIS_SMTP_HOST", "Email: SMTP host, e.g. smtp.gmail.com"),
     ("JARVIS_SMTP_PORT", "Email: SMTP port, usually 587"),
     ("JARVIS_SMTP_USER", "Email: your address"),
@@ -74,6 +79,15 @@ def load_env(override=False):
 
 def set_key(name, value):
     """Saves/updates NAME=value in .env (keeps other lines) and applies it immediately."""
+    try:        # API keys are owner-only: another admin pressing Save changes nothing
+        import streamlit as _st
+        from owner_utils import is_owner
+        _u = _st.session_state.get("current_user", "")
+        if _u and not is_owner(_u):
+            _st.error("🔒 Only the owner can change API keys.")
+            return
+    except Exception:
+        pass
     p = env_path()
     lines = p.read_text(encoding="utf-8").splitlines() if p.exists() else []
     done = False
@@ -88,6 +102,14 @@ def set_key(name, value):
     except OSError:
         pass
     os.environ[name] = value
+    try:        # hosted use: .env is wiped on every restart -> also keep an encrypted copy that Cloud sync backs up
+        import secret_store
+        if value:
+            secret_store.save_key(name, value, sync=False)
+        else:
+            secret_store.delete_key(name, sync=False)
+    except Exception:
+        pass
 
 
 def mask(v):
